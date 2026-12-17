@@ -1,6 +1,8 @@
 # Token Monitor Android
 
-搭配 [Token Monitor](https://github.com/Javis603/token-monitor) 自建 Hub 使用的 Android 用量看板与桌面小组件应用（Android 8.0+ / API 26+），用于在手机上随时查看多设备 AI 编码工具的 Token 消耗、估算费用、账号额度与历史趋势。
+[Token Monitor](https://github.com/Javis603/token-monitor) 自建 Hub 的第三方（非官方）Android 用量看板与桌面小组件应用（Android 8.0+ / API 26+），用于在手机上随时查看多设备 AI 编码工具的 Token 消耗、估算费用、账号额度与历史趋势。
+
+> 本项目为独立维护的第三方 Android 客户端，非上游官方出品；桌面端与 Hub 服务端相关问题请前往 [Javis603/token-monitor](https://github.com/Javis603/token-monitor) 反馈。
 
 ## 功能特性
 
@@ -38,22 +40,26 @@
 
 ## 快速开始
 
-### 1. 准备 Token Monitor Hub
+### 1. 下载安装
+
+前往 [GitHub Releases](https://github.com/Alzeros/token-monitor-android/releases) 下载最新版本的 `token-monitor-android-*.apk` 并安装（支持 Android 8.0 及以上，各版本均附带 `SHA256SUMS.txt` 校验文件），或参考下方「本地构建」自行编译。
+
+### 2. 准备 Token Monitor Hub
 
 本应用通过 HTTP API 从你自建的 Token Monitor Hub 读取数据。请先参考上游文档完成 Hub 部署与桌面端同步配置：
 
 - [Token Monitor Hub 部署文档](https://github.com/Javis603/token-monitor/blob/main/worker/README.zh-CN.md)
 - [Token Monitor API 说明](https://github.com/Javis603/token-monitor/blob/main/docs/API.md)
 
-### 2. 配置连接
+### 3. 配置连接
 
-1. 安装并打开 **Token Monitor**，进入 **配置 Hub 连接**（或右上角 **设置 → Hub 连接与密钥**）。
+1. 打开 **Token Monitor**，进入 **配置 Hub 连接**（或右上角 **设置 → Hub 连接与密钥**）。
 2. 填写 **Hub 地址**（例如 `https://your-hub.example.com` 或局域网 `http://192.168.1.2:8787`，自动清理末尾斜杠及误粘贴的 `/api/stats` 等后缀；使用明文 `http://` 时会提示安全风险）与桌面端一致的 **Hub 密钥**。
 3. 点击 **保存并连接** 完成首次同步。
 
 > **安全说明**：Hub 密钥使用 Android Keystore（AES-GCM）加密后仅保存在本机，且应用声明了 `allowBackup="false"`，不会随系统云备份导出。
 
-### 3. 添加桌面小组件
+### 4. 添加桌面小组件
 
 进入 **设置 → 桌面小组件**，配置独立主题、卡片背景与展示区间后点击对应按钮固定到桌面，或长按手机桌面空白处在 **Token Monitor** 分组中手动添加。
 
@@ -99,6 +105,8 @@ macOS / Linux：
 ```
 
 构建完成后，调试包位于 `app/build/outputs/apk/debug/app-debug.apk`，可安装在 Android 8.0（API 26）及以上设备。
+
+发布构建可通过环境变量或 Gradle 属性传入 `APP_VERSION_NAME`（及可选 `APP_VERSION_CODE`）与 `RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 执行 `:app:assembleRelease`，或直接推送 `v*.*.*` tag 由 GitHub Actions 自动签名发布。
 
 ### 技术栈
 
