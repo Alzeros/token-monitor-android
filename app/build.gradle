@@ -1,0 +1,110 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+    id 'org.jetbrains.kotlin.android' version '2.2.21'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.21'
+}
+
+def propOrEnv = { String propName, String envName ->
+    def raw = providers.gradleProperty(propName)
+        .orElse(providers.environmentVariable(envName))
+        .orNull
+    def trimmed = raw?.trim()
+    return trimmed ? trimmed : null
+}
+
+def rawVersionName = propOrEnv('appVersionName', 'APP_VERSION_NAME') ?: '0.1.0'
+def resolvedVersionName = (rawVersionName.startsWith('v') || rawVersionName.startsWith('V'))
+    ? rawVersionName.substring(1)
+    : rawVersionName
+
+def rawVersionCode = propOrEnv('appVersionCode', 'APP_VERSION_CODE')
+int resolvedVersionCode
+if (rawVersionCode != null) {
+    if (!(rawVersionCode ==~ /^\d+$/)) {
+        throw new GradleException("Invalid appVersionCode/APP_VERSION_CODE: '${rawVersionCode}' (expected positive integer)")
+    }
+    resolvedVersionCode = rawVersionCode.toInteger()
+    if (resolvedVersionCode <= 0) {
+        throw new GradleException("Invalid appVersionCode/APP_VERSION_CODE: '${rawVersionCode}' (must be > 0)")
+    }
+} else {
+    def m = (resolvedVersionName =~ /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/)
+    if (!m.matches()) {
+        throw new GradleException("Cannot derive versionCode from versionName '${resolvedVersionName}'; use MAJOR.MINOR.PATCH or pass -PappVersionCode")
+    }
+    int major = m.group(1).toInteger()
+    int minor = m.group(2).toInteger()
+    int patch = m.group(3).toInteger()
+    if (minor >= 100 || patch >= 100) {
+        throw new GradleException("minor/patch in '${resolvedVersionName}' must be < 100 for automatic versionCode calculation; pass -PappVersionCode explicitly")
+    }
+    resolvedVersionCode = major * 10000 + minor * 100 + patch
+    if (resolvedVersionCode <= 0) {
+        throw new GradleException("Derived versionCode for '${resolvedVersionName}' must be > 0; pass -PappVersionCode explicitly")
+    }
+}
+
+def releaseStoreFilePath = propOrEnv('releaseStoreFile', 'RELEASE_STORE_FILE')
+def releaseStorePassword = propOrEnv('releaseStorePassword', 'RELEASE_STORE_PASSWORD')
+def releaseKeyAlias = propOrEnv('releaseKeyAlias', 'RELEASE_KEY_ALIAS')
+def releaseKeyPassword = propOrEnv('releaseKeyPassword', 'RELEASE_KEY_PASSWORD')
+def signingValues = [releaseStoreFilePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword]
+def hasReleaseSigning = signingValues.every { it != null }
+if (!hasReleaseSigning && signingValues.any { it != null }) {
+    throw new GradleException(
+        'Incomplete release signing configuration: set all of RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD (or -Prelease* properties).'
+    )
+}
+File releaseStoreFile = hasReleaseSigning ? rootProject.file(releaseStoreFilePath) : null
+if (hasReleaseSigning && !releaseStoreFile.isFile()) {
+    throw new GradleException("Release keystore file not found: ${releaseStoreFile.absolutePath}")
+}
+
+android {
+    namespace 'dev.tokenmonitor.widget'
+    compileSdk {
+        version = release(36) { minorApiLevel = 1 }
+    }
+    buildToolsVersion '36.1.0'
+
+    defaultConfig {
+        applicationId 'dev.tokenmonitor.widget'
+        minSdk 26
+        targetSdk 36
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
+    }
+    if (hasReleaseSigning) {
+        signingConfigs {
+            release {
+                storeFile releaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+kotlin {
+    compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+}
+dependencies {
+    implementation 'androidx.glance:glance-appwidget:1.1.1'
+    implementation 'androidx.work:work-runtime-ktx:2.10.1'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+}

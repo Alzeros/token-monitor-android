@@ -1,0 +1,30 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_bg_jade_solid"
+    android:paddingHorizontal="12dp" android:paddingVertical="10dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="账号额度" android:textStyle="bold"
+            android:textColor="#FFF7FCFA" android:textSize="12sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Token Monitor" android:textColor="#FFB4DDD0" android:textSize="10sp" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:orientation="vertical"
+        android:background="@drawable/widget_sub_jade_solid"
+        android:paddingHorizontal="10dp" android:paddingVertical="8dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:text="会话额度" android:textStyle="bold"
+                android:textColor="#FFF7FCFA" android:textSize="11.5sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="剩 72%" android:textStyle="bold"
+                android:textColor="#FF34D399" android:textSize="11.5sp" />
+        </LinearLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="5dp"
+            android:layout_marginTop="6dp" android:background="@drawable/widget_chip_jade" />
+    </LinearLayout>
+</LinearLayout>

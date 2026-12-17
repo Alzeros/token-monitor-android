@@ -1,0 +1,12 @@
+/.gradle/
+/.kotlin/
+**/build/
+/local.properties
+*.iml
+*.jks
+*.keystore
+/.idea/
+/.superpowers/
+/docs/superpowers/
+/.workbuddy/
+/.mirasim/

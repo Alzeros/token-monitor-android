@@ -1,0 +1,6 @@
+<resources>
+    <string name="widget_usage_label">Token 用量</string>
+    <string name="widget_usage_desc">实时查看今日与本月 Token 消耗及估算费用，支持 1×1 至 4×3 自由缩放与一键刷新。</string>
+    <string name="widget_quota_label">账号额度</string>
+    <string name="widget_quota_desc">自动置顶剩余最紧迫的账号额度窗口，展示品牌图标、三色进度条与重置倒计时。</string>
+</resources>

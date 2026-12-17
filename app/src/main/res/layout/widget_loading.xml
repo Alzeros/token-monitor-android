@@ -1,0 +1,31 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:gravity="center_vertical"
+    android:baselineAligned="false"
+    android:background="@drawable/widget_bg_jade_solid"
+    android:paddingHorizontal="12dp" android:paddingVertical="8dp">
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:orientation="vertical" android:gravity="center">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="今日" android:textColor="#FFB4DDD0" android:textSize="11sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="2dp" android:text="26.4M" android:textStyle="bold"
+            android:textColor="#FFF7FCFA" android:textSize="16sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="$17.09" android:textStyle="bold"
+            android:textColor="#FF5EEAD4" android:textSize="11sp" />
+    </LinearLayout>
+    <FrameLayout android:layout_width="1dp" android:layout_height="34dp"
+        android:background="#2EB4DDD0" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:orientation="vertical" android:gravity="center">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="本月" android:textColor="#FFB4DDD0" android:textSize="11sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="2dp" android:text="412.8M" android:textStyle="bold"
+            android:textColor="#FFF7FCFA" android:textSize="16sp" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="$286.40" android:textStyle="bold"
+            android:textColor="#FFB4DDD0" android:textSize="11sp" />
+    </LinearLayout>
+</LinearLayout>
