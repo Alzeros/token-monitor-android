@@ -1180,7 +1180,11 @@ internal class DashboardPages(
                 val devCost = metrics.costUsd
                 val system = listOfNotNull(device.label("osName"), device.label("osVersion")).joinToString(" ")
                     .ifBlank { device.label("platform").orEmpty() }
-                val share = formatShare(devTokens?.toDouble(), totalTokens)?.let { "占比 $it" }
+                val share = if (metrics.periodStale) {
+                    "${overviewPeriod.label}未上报"
+                } else {
+                    formatShare(devTokens?.toDouble(), totalTokens)?.let { "占比 $it" }
+                }
                 val subtitle = listOfNotNull(system.takeIf { it.isNotEmpty() }, share).joinToString(" · ")
                 if (subtitle.isNotEmpty()) {
                     gap(box, 5)
@@ -1274,11 +1278,15 @@ internal class DashboardPages(
         val devName = selectedDevice.label("hostname") ?: selectedDevice.label("deviceId") ?: "未命名设备"
         val devMetrics = metricsByDevice[selectedIdx]
         val devHistory = deviceHistory?.historyFor(devId)
-        val devDashboard = DeviceHistory.dashboardFor(selectedDevice, deviceHistory, devId)
+        val devDashboard = DeviceHistory.dashboardFor(selectedDevice, deviceHistory, devId, today)
         val devBreakdown = devHistory?.periodTokenBreakdown(overviewPeriod, today)
         val system = listOfNotNull(selectedDevice.label("osName"), selectedDevice.label("osVersion")).joinToString(" ")
             .ifBlank { selectedDevice.label("platform").orEmpty() }
-        val shareOfAll = formatShare(devMetrics.tokens?.toDouble(), totalTokens)?.let { "占全部 $it" }
+        val shareOfAll = if (devMetrics.periodStale) {
+            "${overviewPeriod.label}未上报"
+        } else {
+            formatShare(devMetrics.tokens?.toDouble(), totalTokens)?.let { "占全部 $it" }
+        }
 
         // Hero Metric Card
         val hero = heroCard(body)

@@ -2,6 +2,7 @@ package dev.tokenmonitor.widget
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -287,5 +288,109 @@ class OverviewPeriodsTest {
 
         // Vendors consistently show model count
         assertEquals("4 个模型", rankingFoldBadgeLabel(RankDimension.VENDORS, memberCount = 4, cacheHitPct = 91))
+    }
+
+    @Test
+    fun ignoresStaleDeviceTodayAndMonthSnapshotsAcrossLocalDates() {
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.parse("2026-12-23")
+
+        // Offline device last reported 2026-12-20 23:50+08 (2026-12-20T15:50:00Z)
+        val staleTodayDev = org.json.JSONObject(
+            """{
+                "deviceId":"starapids",
+                "hostname":"Starapids",
+                "receivedAt":"2026-12-20T15:50:00Z",
+                "periods":{
+                    "today":{"totalTokens":400300000,"costUsd":148.81,"unpricedTokens":500,"models":{"gpt-5":400300000}},
+                    "month":{"totalTokens":900000000,"costUsd":300.0},
+                    "allTime":{"totalTokens":1500000000,"costUsd":500.0}
+                }
+            }"""
+        )
+        val devHist = DeviceHistory.parse(
+            """{"devices":[{
+                "deviceId":"starapids",
+                "periods":{
+                    "today":{"totalTokens":400300000,"costUsd":148.81},
+                    "month":{"totalTokens":900000000,"costUsd":300.0},
+                    "allTime":{"totalTokens":1500000000,"costUsd":500.0}
+                },
+                "history":{"daily":[
+                    {"date":"2026-12-20","tokens":400300000,"cost":148.81}
+                ]}
+            }]}"""
+        )
+
+        // TODAY is stale -> null tokens/cost, periodStale = true, zero unpricedTokens
+        val mToday = resolveDevicePeriodMetrics(staleTodayDev, OverviewPeriod.TODAY, devHist, today, zone = zone)
+        assertTrue(mToday.periodStale)
+        assertNull(mToday.tokens)
+        assertNull(mToday.costUsd)
+        assertEquals(0L, mToday.unpricedTokens)
+
+        // LAST_7D must NOT inject 12-20's stale today snapshot into 12-23
+        val m7 = resolveDevicePeriodMetrics(staleTodayDev, OverviewPeriod.LAST_7D, devHist, today, zone = zone)
+        assertFalse(m7.periodStale)
+        assertEquals(400300000L, m7.tokens)
+        assertEquals(148.81, m7.costUsd!!, 0.0001)
+
+        // MONTH (still 2026-12) and ALL_TIME stay fresh
+        val mMonth = resolveDevicePeriodMetrics(staleTodayDev, OverviewPeriod.MONTH, devHist, today, zone = zone)
+        assertFalse(mMonth.periodStale)
+        assertEquals(900000000L, mMonth.tokens)
+
+        val mAll = resolveDevicePeriodMetrics(staleTodayDev, OverviewPeriod.ALL_TIME, devHist, today, zone = zone)
+        assertFalse(mAll.periodStale)
+        assertEquals(1500000000L, mAll.tokens)
+
+        // Single-device dashboard strips stale today (from both device & deviceHistory) so rankings/trend/heatmap stay clean
+        val filteredDash = DeviceHistory.dashboardFor(staleTodayDev, devHist, "starapids", today, zone)!!
+        assertNull(filteredDash.period("today"))
+        assertNotNull(filteredDash.period("month"))
+        assertNotNull(filteredDash.period("allTime"))
+        assertNull(statsTodayHistoryDay(filteredDash, today))
+        val trend7 = buildOverviewTrend(OverviewPeriod.TODAY, filteredDash, devHist.historyFor("starapids"), today)
+        assertNull(trend7.values.last())
+        assertEquals(400300000.0, trend7.values[3]!!, 0.01)
+
+        // Device last reported in previous month (2026-11-30 23:50+08) -> BOTH today & month are stale, allTime stays fresh
+        val prevMonthDev = org.json.JSONObject(
+            """{
+                "deviceId":"old",
+                "hostname":"OldPC",
+                "receivedAt":"2026-11-30T15:50:00Z",
+                "periods":{
+                    "today":{"totalTokens":100,"costUsd":0.1},
+                    "month":{"totalTokens":5000,"costUsd":2.0},
+                    "allTime":{"totalTokens":80000,"costUsd":30.0}
+                }
+            }"""
+        )
+        val oldMonth = resolveDevicePeriodMetrics(prevMonthDev, OverviewPeriod.MONTH, null, today, zone = zone)
+        assertTrue(oldMonth.periodStale)
+        assertNull(oldMonth.tokens)
+        assertNull(oldMonth.costUsd)
+        val oldAll = resolveDevicePeriodMetrics(prevMonthDev, OverviewPeriod.ALL_TIME, null, today, zone = zone)
+        assertFalse(oldAll.periodStale)
+        assertEquals(80000L, oldAll.tokens)
+        val oldDash = DeviceHistory.dashboardFor(prevMonthDev, null, "old", today, zone)!!
+        assertNull(oldDash.period("today"))
+        assertNull(oldDash.period("month"))
+        assertNotNull(oldDash.period("allTime"))
+
+        // Early morning local time (2026-12-23 00:05+08 = 2026-12-22T16:05:00Z) MUST be treated as fresh for 2026-12-23
+        val midnightFreshDev = org.json.JSONObject(
+            """{
+                "deviceId":"sr",
+                "hostname":"SR",
+                "receivedAt":"2026-12-22T16:05:00Z",
+                "periods":{"today":{"totalTokens":1234,"costUsd":0.5}}
+            }"""
+        )
+        val mFresh = resolveDevicePeriodMetrics(midnightFreshDev, OverviewPeriod.TODAY, null, today, zone = zone)
+        assertFalse(mFresh.periodStale)
+        assertEquals(1234L, mFresh.tokens)
+        assertEquals(0.5, mFresh.costUsd!!, 0.0001)
     }
 }

@@ -944,7 +944,8 @@ internal data class DevicePeriodMetrics(
     val tokens: Long?,
     val costUsd: Double?,
     val unpricedTokens: Long,
-    val costEstimated: Boolean = false
+    val costEstimated: Boolean = false,
+    val periodStale: Boolean = false
 )
 
 internal fun resolveDevicePeriodMetrics(
@@ -954,11 +955,16 @@ internal fun resolveDevicePeriodMetrics(
     today: LocalDate = LocalDate.now(),
     modelAliases: ModelAliasConfig = ModelAliasConfig.DISABLED,
     routeRuntime: ModelRouteRuntime = ModelRouteRuntime.DISABLED,
-    pricingRuntime: ModelPricingRuntime = ModelPricingRuntime.DISABLED
+    pricingRuntime: ModelPricingRuntime = ModelPricingRuntime.DISABLED,
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault()
 ): DevicePeriodMetrics {
     val deviceId = device.label("deviceId") ?: device.label("hostname")
     val devHist = deviceHistory?.historyFor(deviceId)
-    val devDash = if (pricingRuntime.isActive) DeviceHistory.dashboardFor(device, deviceHistory, deviceId) else null
+    val devDash = if (pricingRuntime.isActive) {
+        DeviceHistory.dashboardFor(device, deviceHistory, deviceId, today, zone)
+    } else {
+        null
+    }
     val fallback = if (pricingRuntime.isActive && devHist != null) {
         estimatePeriodCostDelta(overviewPeriod, devDash, devHist, modelAliases, routeRuntime, pricingRuntime, today)
     } else {
@@ -967,7 +973,49 @@ internal fun resolveDevicePeriodMetrics(
 
     val nativeIdx = overviewPeriod.statsPeriodIndex
     if (nativeIdx != null) {
-        val period = device.optJSONObject("periods")?.optJSONObject(periodKeys[nativeIdx])
+        val periodKey = periodKeys[nativeIdx]
+        if (!DeviceHistory.isPeriodFresh(device, periodKey, today, zone)) {
+            if (overviewPeriod == OverviewPeriod.TODAY) {
+                val day = devHist?.day(today)
+                if (day != null && (day.tokens != null || day.cost != null)) {
+                    val dayDelta = if (pricingRuntime.isActive) {
+                        estimateDayCostDelta(day, modelAliases, routeRuntime, pricingRuntime)
+                    } else {
+                        FallbackCostDelta.ZERO
+                    }
+                    val finalCost = if (dayDelta.addedCostUsd > 0.0) (day.cost ?: 0.0) + dayDelta.addedCostUsd else day.cost
+                    return DevicePeriodMetrics(
+                        tokens = day.tokens,
+                        costUsd = finalCost,
+                        unpricedTokens = ((day.unpriced ?: 0L) - dayDelta.coveredTokens).coerceAtLeast(0L),
+                        costEstimated = dayDelta.addedCostUsd > 0.0
+                    )
+                }
+            } else if (overviewPeriod == OverviewPeriod.MONTH) {
+                val monthDays = devHist?.currentMonthDays(today).orEmpty().filter { it.tokens != null || it.cost != null }
+                if (monthDays.isNotEmpty()) {
+                    val hasT = monthDays.any { it.tokens != null }
+                    val hasC = monthDays.any { it.cost != null }
+                    val baseCost = if (hasC) monthDays.sumOf { it.cost ?: 0.0 } else null
+                    val baseUnpriced = monthDays.sumOf { it.unpriced ?: 0L }
+                    val finalCost = if (fallback.addedCostUsd > 0.0) (baseCost ?: 0.0) + fallback.addedCostUsd else baseCost
+                    return DevicePeriodMetrics(
+                        tokens = if (hasT) monthDays.sumOf { it.tokens ?: 0L } else null,
+                        costUsd = finalCost,
+                        unpricedTokens = (baseUnpriced - fallback.coveredTokens).coerceAtLeast(0L),
+                        costEstimated = fallback.addedCostUsd > 0.0
+                    )
+                }
+            }
+            return DevicePeriodMetrics(
+                tokens = null,
+                costUsd = null,
+                unpricedTokens = 0L,
+                costEstimated = false,
+                periodStale = true
+            )
+        }
+        val period = device.optJSONObject("periods")?.optJSONObject(periodKey)
         val baseCost = period.amount("costUsd")
         val baseUnpriced = period.count("unpricedTokens") ?: 0L
         return DevicePeriodMetrics(
@@ -979,7 +1027,11 @@ internal fun resolveDevicePeriodMetrics(
     }
 
     val windowDays = overviewPeriod.rollingDays ?: 7
-    val todayStats = device.optJSONObject("periods")?.optJSONObject("today")
+    val todayStats = if (DeviceHistory.isPeriodFresh(device, "today", today, zone)) {
+        device.optJSONObject("periods")?.optJSONObject("today")
+    } else {
+        null
+    }
     val todayStatsTokens = todayStats.count("totalTokens")
     val todayStatsCost = todayStats.amount("costUsd")
     val todayStatsUnpriced = todayStats.count("unpricedTokens")

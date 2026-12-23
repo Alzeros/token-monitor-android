@@ -3,8 +3,10 @@ package dev.tokenmonitor.widget
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 
 internal fun JSONObject?.count(key: String): Long? =
     (this?.opt(key) as? Number)?.toString()?.toLongOrNull()?.takeIf { it >= 0 }
@@ -553,8 +555,12 @@ internal class DeviceHistory private constructor(
     fun periodsFor(deviceId: String?): JSONObject? =
         if (deviceId.isNullOrBlank()) null else byDevicePeriods[deviceId]
 
-    fun dashboardFor(device: JSONObject?, deviceId: String?): Dashboard? =
-        Companion.dashboardFor(device, this, deviceId)
+    fun dashboardFor(
+        device: JSONObject?,
+        deviceId: String?,
+        today: LocalDate = LocalDate.now(),
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Dashboard? = Companion.dashboardFor(device, this, deviceId, today, zone)
 
     fun recent(deviceId: String?, length: Int, end: LocalDate): List<HistoryDay> =
         historyFor(deviceId)?.recent(length, end) ?: (length - 1 downTo 0).map { offset ->
@@ -581,12 +587,39 @@ internal class DeviceHistory private constructor(
     companion object {
         private const val CACHE_SCHEMA_VERSION = 2
 
-        fun dashboardFor(device: JSONObject?, deviceHistory: DeviceHistory?, deviceId: String?): Dashboard? {
+        internal fun reportedDate(
+            device: JSONObject?,
+            zone: ZoneId = ZoneId.systemDefault()
+        ): LocalDate? = device?.label("receivedAt")
+            ?.let { runCatching { Instant.parse(it).atZone(zone).toLocalDate() }.getOrNull() }
+
+        internal fun isPeriodFresh(
+            device: JSONObject?,
+            periodKey: String,
+            today: LocalDate = LocalDate.now(),
+            zone: ZoneId = ZoneId.systemDefault()
+        ): Boolean {
+            val reported = reportedDate(device, zone) ?: return true
+            return when (periodKey) {
+                "today" -> !reported.isBefore(today)
+                "month" -> !YearMonth.from(reported).isBefore(YearMonth.from(today))
+                else -> true
+            }
+        }
+
+        fun dashboardFor(
+            device: JSONObject?,
+            deviceHistory: DeviceHistory?,
+            deviceId: String?,
+            today: LocalDate = LocalDate.now(),
+            zone: ZoneId = ZoneId.systemDefault()
+        ): Dashboard? {
             val fromDevice = device?.optJSONObject("periods")
             val fromHistory = deviceHistory?.periodsFor(deviceId)
             if (fromDevice == null && fromHistory == null) return null
             val merged = JSONObject()
             for (key in listOf("today", "month", "allTime")) {
+                if (!isPeriodFresh(device, key, today, zone)) continue
                 val dPeriod = fromDevice?.optJSONObject(key)
                 val hPeriod = fromHistory?.optJSONObject(key)
                 if (dPeriod == null && hPeriod == null) continue
