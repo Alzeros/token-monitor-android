@@ -23,8 +23,15 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.io.File
 import java.net.URI
 import java.security.GeneralSecurityException
 import java.util.Locale
@@ -41,7 +48,9 @@ private enum class SettingsPage(val key: String, val title: String) {
     VENDOR_ASSIGNMENTS("vendor_assignments", "手动厂商归类"),
     VENDOR_PICKER("vendor_picker", "选择所属厂商"),
     WIDGETS("widgets", "桌面小组件"),
-    HUB("hub", "Hub 连接与密钥");
+    HUB("hub", "Hub 连接与密钥"),
+    APP_UPDATE("app_update", "应用更新"),
+    APP_UPDATE_PREFS("app_update_prefs", "更新设置");
 
     companion object {
         fun fromKey(key: String?): SettingsPage = entries.firstOrNull { it.key == key } ?: HOME
@@ -124,6 +133,22 @@ class SettingsActivity : Activity() {
     private var periodHint: String? = null
     private var widgetPeriodHint: String? = null
 
+    private var checkingUpdate: Boolean = false
+    private var updateStatusMessage: String? = null
+    private var updateStatusIsError: Boolean = false
+    private var updateProxyDraft: String = ""
+    private var updateProxyDraftInitialized: Boolean = false
+    private var updateProxyMessage: String? = null
+    private var updateProxyIsError: Boolean = false
+    private var needsInstallPermissionPrompt: Boolean = false
+    private var pendingInstallApkPath: String? = null
+    private var autoInstallTriggeredPath: String? = null
+    private var updateProxyInputRef: EditText? = null
+    private var updateProgressBarRef: CapsuleBarView? = null
+    private var updateProgressTextRef: TextView? = null
+    private var updateObserverScope: CoroutineScope? = null
+    private var lastObservedDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle
+
     private var backCallback: OnBackInvokedCallback? = null
 
     private fun isEditingInput(): Boolean =
@@ -142,7 +167,8 @@ class SettingsActivity : Activity() {
             customPriceInputRef?.hasFocus() == true ||
             customPriceOutputRef?.hasFocus() == true ||
             customPriceCacheReadRef?.hasFocus() == true ||
-            customPriceCacheWriteRef?.hasFocus() == true
+            customPriceCacheWriteRef?.hasFocus() == true ||
+            updateProxyInputRef?.hasFocus() == true
 
     private val storeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         if (!isEditingInput()) render()
@@ -168,6 +194,9 @@ class SettingsActivity : Activity() {
             cnyRateDraftInitialized = state.getBoolean("cnyRateDraftInitialized", false)
             routeMapUrlDraft = state.getString("routeMapUrlDraft", "")
             routeMapUrlDraftInitialized = state.getBoolean("routeMapUrlDraftInitialized", false)
+            updateProxyDraft = state.getString("updateProxyDraft", "")
+            updateProxyDraftInitialized = state.getBoolean("updateProxyDraftInitialized", false)
+            pendingInstallApkPath = state.getString("pendingInstallApkPath")
         } else {
             val requested = intent.getStringExtra(EXTRA_INITIAL_SECTION)
             val parsed = SettingsPage.fromKey(requested)
@@ -240,10 +269,47 @@ class SettingsActivity : Activity() {
         if (uiPrefs.currencyMode == CurrencyMode.CNY && uiPrefs.manualCnyRate == null) {
             ExchangeRateClient.refreshAsync(this)
         }
+        lastObservedDownloadState = AppUpdateClient.downloadState.value
+        updateObserverScope?.cancel()
+        updateObserverScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scope ->
+            scope.launch {
+                AppUpdateClient.downloadState.collect { next ->
+                    val prev = lastObservedDownloadState
+                    lastObservedDownloadState = next
+                    if (currentPage != SettingsPage.APP_UPDATE) return@collect
+                    if (prev is AppUpdateDownloadState.Downloading &&
+                        next is AppUpdateDownloadState.Downloading &&
+                        prev.versionTag == next.versionTag &&
+                        updateProgressBarRef != null &&
+                        updateProgressTextRef != null
+                    ) {
+                        updateProgressBarRef?.setRatio(next.progress ?: 0f)
+                        updateProgressTextRef?.text = formatDownloadProgressText(next)
+                        return@collect
+                    }
+                    if (!isEditingInput()) render()
+                    if (prev is AppUpdateDownloadState.Verifying &&
+                        next is AppUpdateDownloadState.ReadyToInstall &&
+                        autoInstallTriggeredPath != next.apkPath
+                    ) {
+                        autoInstallTriggeredPath = next.apkPath
+                        attemptInstall(next.apkPath)
+                    }
+                }
+            }
+        }
+        val resumeApk = pendingInstallApkPath
+        if (resumeApk != null && packageManager.canRequestPackageInstalls()) {
+            pendingInstallApkPath = null
+            needsInstallPermissionPrompt = false
+            attemptInstall(resumeApk)
+        }
         render()
     }
 
     override fun onStop() {
+        updateObserverScope?.cancel()
+        updateObserverScope = null
         captureDrafts()
         store.prefs.unregisterOnSharedPreferenceChangeListener(storeListener)
         uiPrefs.prefs.unregisterOnSharedPreferenceChangeListener(uiListener)
@@ -261,6 +327,9 @@ class SettingsActivity : Activity() {
         out.putBoolean("cnyRateDraftInitialized", cnyRateDraftInitialized)
         out.putString("routeMapUrlDraft", routeMapUrlDraft)
         out.putBoolean("routeMapUrlDraftInitialized", routeMapUrlDraftInitialized)
+        out.putString("updateProxyDraft", updateProxyDraft)
+        out.putBoolean("updateProxyDraftInitialized", updateProxyDraftInitialized)
+        out.putString("pendingInstallApkPath", pendingInstallApkPath)
     }
 
     @Suppress("DEPRECATION")
@@ -284,6 +353,10 @@ class SettingsActivity : Activity() {
                     navigateTo(SettingsPage.MODEL_ALIASES)
                     return
                 }
+            }
+            SettingsPage.APP_UPDATE_PREFS -> {
+                navigateTo(SettingsPage.APP_UPDATE)
+                return
             }
             else -> Unit
         }
@@ -365,6 +438,7 @@ class SettingsActivity : Activity() {
         vendorManualModelInputRef?.let { vendorManualModelDraft = it.text?.toString().orEmpty() }
         vendorCustomInputRef?.let { vendorCustomDraft = it.text?.toString().orEmpty() }
         vendorPickerSearchInputRef?.let { vendorPickerSearchQuery = it.text?.toString().orEmpty() }
+        updateProxyInputRef?.let { updateProxyDraft = it.text?.toString().orEmpty() }
     }
 
     private fun formatRateInput(rate: Double): String =
@@ -407,10 +481,11 @@ class SettingsActivity : Activity() {
         vendorManualModelInputRef = null
         vendorCustomInputRef = null
         vendorPickerSearchInputRef = null
+        updateProxyInputRef = null
+        updateProgressBarRef = null
+        updateProgressTextRef = null
 
-        val versionLabel = runCatching {
-            "v" + packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrDefault("v0.9.5")
+        val versionLabel = "v" + AppUpdateClient.currentAppVersionName(this)
 
         val pageTitle = if (currentPage == SettingsPage.MODEL_ALIAS_EDITOR) {
             if (editingGroupId == null) "新建合并组" else "编辑合并组"
@@ -444,6 +519,8 @@ class SettingsActivity : Activity() {
                 SettingsPage.VENDOR_PICKER -> renderVendorPicker(body, p)
                 SettingsPage.WIDGETS -> renderWidgets(body, p)
                 SettingsPage.HUB -> renderHub(body, p)
+                SettingsPage.APP_UPDATE -> renderAppUpdate(body, p)
+                SettingsPage.APP_UPDATE_PREFS -> renderAppUpdatePrefs(body, p)
             }
         }
         if (::scroll.isInitialized) {
@@ -545,6 +622,23 @@ class SettingsActivity : Activity() {
             p = p,
             badge = if (configured) Triple("已配置", p.okColor, p.okBg) else Triple("未配置", p.warnColor, p.warnBg)
         ) { navigateTo(SettingsPage.HUB) }
+
+        val currentVer = AppUpdateClient.currentAppVersionName(this@SettingsActivity)
+        val availUpdate = uiPrefs.availableUpdate(currentVer)
+        val lastCheckTime = uiPrefs.updateLastCheckTime
+        val updateSubtitle = when {
+            availUpdate != null -> "发现新版本 ${availUpdate.tagName}（当前 v$currentVer）"
+            lastCheckTime > 0L -> "当前 v$currentVer · 检查于 ${formatTimeLabel(lastCheckTime)}"
+            else -> "当前 v$currentVer · 检查 GitHub Releases 新版本"
+        }
+        addCategoryRow(
+            parent = body,
+            icon = UiIcon.UPDATE,
+            title = SettingsPage.APP_UPDATE.title,
+            subtitle = updateSubtitle,
+            p = p,
+            badge = if (availUpdate != null) Triple("有新版本", p.accent, p.accentSoft) else null
+        ) { navigateTo(SettingsPage.APP_UPDATE) }
 
         gap(body, 6)
         body.addView(
@@ -3090,11 +3184,508 @@ class SettingsActivity : Activity() {
         )
     }
 
+    private fun formatDownloadProgressText(state: AppUpdateDownloadState.Downloading): String {
+        val doneStr = AppUpdateCatalog.formatByteSize(state.downloadedBytes).ifEmpty { "0 KB" }
+        val totalStr = AppUpdateCatalog.formatByteSize(state.totalBytes)
+        val pct = state.progress?.let { "${(it * 100f).toInt()}%" }
+        return if (totalStr.isNotEmpty() && pct != null) {
+            "正在下载安装包… $doneStr / $totalStr（$pct）"
+        } else {
+            "正在下载安装包… 已接收 $doneStr"
+        }
+    }
+
+    private fun attemptInstall(apkPath: String) {
+        val result = AppUpdateClient.launchInstall(this, File(apkPath))
+        when (result) {
+            InstallLaunchResult.LAUNCHED -> {
+                needsInstallPermissionPrompt = false
+                pendingInstallApkPath = null
+                updateStatusMessage = "已调起系统安装器"
+                updateStatusIsError = false
+            }
+            InstallLaunchResult.PERMISSION_REQUIRED -> {
+                needsInstallPermissionPrompt = true
+                pendingInstallApkPath = apkPath
+                updateStatusMessage = "请先在系统设置中允许本应用安装未知来源的更新包"
+                updateStatusIsError = false
+            }
+            InstallLaunchResult.FILE_MISSING -> {
+                needsInstallPermissionPrompt = false
+                pendingInstallApkPath = null
+                AppUpdateClient.resetDownloadState()
+                updateStatusMessage = "缓存的安装包已失效，请重新下载"
+                updateStatusIsError = true
+            }
+            InstallLaunchResult.ERROR -> {
+                needsInstallPermissionPrompt = false
+                pendingInstallApkPath = null
+                updateStatusMessage = "无法拉起系统安装器，请尝试通过浏览器下载安装"
+                updateStatusIsError = true
+            }
+        }
+        render()
+    }
+
+    private fun UiComponents.renderAppUpdate(body: LinearLayout, p: ThemePalette) {
+        val currentVer = AppUpdateClient.currentAppVersionName(this@SettingsActivity)
+        val currentCode = AppUpdateClient.currentAppVersionCode(this@SettingsActivity)
+        val cachedRelease = uiPrefs.cachedLatestRelease()
+        val visibleRelease = cachedRelease?.takeIf { !it.isPrerelease || uiPrefs.includePrereleaseUpdates }
+        val hasUpdate = visibleRelease?.isNewerThan(currentVer) == true
+        val lastCheckTime = uiPrefs.updateLastCheckTime
+        val downloadState = AppUpdateClient.downloadState.value
+        val stateMatchesRelease = visibleRelease != null && when (downloadState) {
+            is AppUpdateDownloadState.Downloading -> downloadState.versionTag == visibleRelease.tagName
+            is AppUpdateDownloadState.Verifying -> downloadState.versionTag == visibleRelease.tagName
+            is AppUpdateDownloadState.ReadyToInstall -> downloadState.versionTag == visibleRelease.tagName
+            is AppUpdateDownloadState.Failed -> downloadState.versionTag == visibleRelease.tagName
+            AppUpdateDownloadState.Idle -> false
+        }
+
+        if (!updateProxyDraftInitialized) {
+            updateProxyDraft = uiPrefs.updateProxyUrl
+            updateProxyDraftInitialized = true
+        }
+
+        // 1. Version status & manual check card
+        val statusCard = card(body)
+        val statusHead = row()
+        statusHead.addView(label("版本信息", 15f, p.textPrimary, bold = true, singleLine = true), stretch())
+        val badgeInfo = when {
+            hasUpdate -> Triple("发现新版本", p.accent, p.accentSoft)
+            lastCheckTime > 0L -> Triple("已是最新", p.okColor, p.okBg)
+            else -> Triple("v$currentVer", p.textSecondary, p.surfaceSubtle)
+        }
+        statusHead.addView(statusBadge(badgeInfo.first, badgeInfo.second, badgeInfo.third))
+        statusCard.addView(statusHead)
+        gap(statusCard, 10)
+
+        val infoBox = column().apply {
+            background = shape(p.surfaceSubtle, 11)
+            pad(this, 12, 10)
+        }
+        val r1 = row()
+        r1.addView(label("当前版本", 12f, p.textSecondary, singleLine = true), stretch())
+        val curText = if (currentCode > 0L) "v$currentVer（$currentCode）" else "v$currentVer"
+        r1.addView(label(curText, 12f, p.textPrimary, bold = true, singleLine = true, tabular = true))
+        infoBox.addView(r1)
+
+        gap(infoBox, 6)
+        val r2 = row()
+        r2.addView(label("最新版本", 12f, p.textSecondary, singleLine = true), stretch())
+        val latestText = when {
+            visibleRelease != null -> visibleRelease.tagName
+            lastCheckTime > 0L -> "暂无可用发布"
+            else -> "尚未检查"
+        }
+        r2.addView(
+            label(
+                latestText,
+                12f,
+                if (hasUpdate) p.accent else p.textPrimary,
+                bold = true,
+                singleLine = true,
+                tabular = true
+            )
+        )
+        infoBox.addView(r2)
+
+        if (lastCheckTime > 0L) {
+            gap(infoBox, 6)
+            val r3 = row()
+            r3.addView(label("上次检查", 12f, p.textSecondary, singleLine = true), stretch())
+            r3.addView(label(formatTimeLabel(lastCheckTime), 12f, p.textSecondary, singleLine = true, tabular = true))
+            infoBox.addView(r3)
+        }
+        statusCard.addView(infoBox)
+
+        val checkMsg = updateStatusMessage ?: uiPrefs.updateLastError
+        val checkMsgIsErr = if (updateStatusMessage != null) updateStatusIsError else (uiPrefs.updateLastError != null)
+        if (!checkMsg.isNullOrBlank()) {
+            gap(statusCard, 8)
+            statusCard.addView(
+                label(checkMsg, 12f, if (checkMsgIsErr) p.errorColor else p.okColor)
+            )
+        }
+
+        gap(statusCard, 12)
+        val checkBtn = secondaryButton(if (checkingUpdate) "正在检查更新…" else "检查更新") {
+            if (checkingUpdate) return@secondaryButton
+            checkingUpdate = true
+            updateStatusMessage = null
+            updateStatusIsError = false
+            needsInstallPermissionPrompt = false
+            render()
+            AppUpdateClient.checkAsync(this@SettingsActivity, force = true) { res ->
+                runOnUiThread {
+                    checkingUpdate = false
+                    if (res.ok) {
+                        val rel = res.release
+                        if (rel != null && res.hasUpdate) {
+                            if (uiPrefs.ignoredUpdateTag == rel.tagName) {
+                                uiPrefs.ignoredUpdateTag = null
+                            }
+                            updateStatusMessage = "发现新版本 ${rel.tagName}"
+                            updateStatusIsError = false
+                        } else {
+                            updateStatusMessage = "当前 v$currentVer 已是最新版本"
+                            updateStatusIsError = false
+                        }
+                    } else {
+                        updateStatusMessage = res.error ?: "检查更新失败"
+                        updateStatusIsError = true
+                    }
+                    if (!isDestroyed && !isFinishing) render()
+                }
+            }
+        }
+        checkBtn.isEnabled = !checkingUpdate
+        checkBtn.alpha = if (checkingUpdate) 0.65f else 1f
+        statusCard.addView(checkBtn)
+
+        // 2. Release details + Download & Install card
+        if (visibleRelease != null && hasUpdate) {
+            val relCard = card(body)
+            val relHead = row()
+            relHead.addView(
+                label("新版本 ${visibleRelease.tagName}", 15.5f, p.textPrimary, bold = true, singleLine = true),
+                stretch()
+            )
+            if (visibleRelease.isPrerelease) {
+                relHead.addView(statusBadge("预发布", p.warnColor, p.warnBg))
+                hGap(relHead, 6)
+            }
+            val sizeLabel = AppUpdateCatalog.formatByteSize(visibleRelease.apkSizeBytes)
+            if (sizeLabel.isNotEmpty()) {
+                relHead.addView(statusBadge(sizeLabel, p.textSecondary, p.surfaceSubtle))
+            }
+            relCard.addView(relHead)
+
+            val metaParts = listOfNotNull(
+                AppUpdateCatalog.formatPublishedDate(visibleRelease.publishedAt)?.let { "发布于 $it" },
+                visibleRelease.apkName
+            )
+            if (metaParts.isNotEmpty()) {
+                gap(relCard, 4)
+                relCard.addView(label(metaParts.joinToString(" · "), 11.5f, p.textSecondary, singleLine = true))
+            }
+
+            val cleanedNotes = AppUpdateCatalog.cleanReleaseNotes(visibleRelease.notes)
+            gap(relCard, 10)
+            val notesBox = column().apply {
+                background = shape(p.surfaceSubtle, 11)
+                pad(this, 12, 10)
+            }
+            notesBox.addView(label("更新说明", 12f, p.textSecondary, bold = true))
+            gap(notesBox, 5)
+            notesBox.addView(
+                label(
+                    cleanedNotes.ifEmpty { "可在 GitHub Releases 页面查看本次完整变更记录。" },
+                    12.5f,
+                    p.textPrimary
+                )
+            )
+            relCard.addView(notesBox)
+
+            gap(relCard, 12)
+            val activeState = if (stateMatchesRelease) downloadState else AppUpdateDownloadState.Idle
+            val cachedFile = AppUpdateClient.cachedApkFile(this@SettingsActivity, visibleRelease)
+
+            when (activeState) {
+                is AppUpdateDownloadState.Downloading -> {
+                    val bar = progressBar(activeState.progress ?: 0f, p.accent, p.surfaceSubtle, heightDp = 8)
+                    val progText = label(formatDownloadProgressText(activeState), 12f, p.textSecondary, tabular = true)
+                    updateProgressBarRef = bar
+                    updateProgressTextRef = progText
+                    relCard.addView(bar)
+                    gap(relCard, 6)
+                    relCard.addView(progText)
+                    gap(relCard, 10)
+                    relCard.addView(
+                        secondaryButton("取消下载") {
+                            AppUpdateClient.cancelDownload()
+                            render()
+                        }
+                    )
+                }
+                is AppUpdateDownloadState.Verifying -> {
+                    relCard.addView(progressBar(1f, p.accent, p.surfaceSubtle, heightDp = 8))
+                    gap(relCard, 6)
+                    relCard.addView(label("正在校验安装包完整性（SHA-256）…", 12f, p.accent, bold = true))
+                }
+                is AppUpdateDownloadState.ReadyToInstall -> {
+                    val verifyNote = if (activeState.sha256Verified) {
+                        "安装包已就绪 · SHA-256 校验通过"
+                    } else {
+                        "安装包已就绪 · 安装时将由系统校验签名"
+                    }
+                    relCard.addView(label(verifyNote, 12f, p.okColor, bold = true))
+                    gap(relCard, 10)
+                    relCard.addView(
+                        primaryButton("立即安装 ${visibleRelease.tagName}") {
+                            attemptInstall(activeState.apkPath)
+                        }
+                    )
+                    gap(relCard, 8)
+                    val subRow = row()
+                    subRow.addView(
+                        secondaryButton("重新下载") {
+                            autoInstallTriggeredPath = null
+                            needsInstallPermissionPrompt = false
+                            AppUpdateClient.startDownload(this@SettingsActivity, visibleRelease, forceRedownload = true)
+                        },
+                        stretch()
+                    )
+                    hGap(subRow, 8)
+                    subRow.addView(
+                        secondaryButton("浏览器打开") {
+                            AppUpdateClient.openUrlInBrowser(this@SettingsActivity, visibleRelease.htmlUrl)
+                        },
+                        stretch()
+                    )
+                    relCard.addView(subRow)
+                }
+                is AppUpdateDownloadState.Failed -> {
+                    relCard.addView(label(activeState.error, 12f, p.errorColor))
+                    gap(relCard, 10)
+                    val btnRow = row()
+                    btnRow.addView(
+                        primaryButton("重试下载") {
+                            autoInstallTriggeredPath = null
+                            needsInstallPermissionPrompt = false
+                            AppUpdateClient.startDownload(this@SettingsActivity, visibleRelease, forceRedownload = true)
+                        },
+                        stretch()
+                    )
+                    hGap(btnRow, 8)
+                    btnRow.addView(
+                        secondaryButton("浏览器打开") {
+                            AppUpdateClient.openUrlInBrowser(this@SettingsActivity, visibleRelease.htmlUrl)
+                        },
+                        stretch()
+                    )
+                    relCard.addView(btnRow)
+                }
+                AppUpdateDownloadState.Idle -> {
+                    val primaryText = when {
+                        cachedFile.isFile && cachedFile.length() > 0L -> "验证并安装 ${visibleRelease.tagName}"
+                        sizeLabel.isNotEmpty() -> "下载并安装（$sizeLabel）"
+                        else -> "下载并安装 ${visibleRelease.tagName}"
+                    }
+                    relCard.addView(
+                        primaryButton(primaryText) {
+                            autoInstallTriggeredPath = null
+                            needsInstallPermissionPrompt = false
+                            updateStatusMessage = null
+                            AppUpdateClient.startDownload(this@SettingsActivity, visibleRelease, forceRedownload = false)
+                        }
+                    )
+                    gap(relCard, 8)
+                    relCard.addView(
+                        secondaryButton("在浏览器打开 Release 页面") {
+                            AppUpdateClient.openUrlInBrowser(this@SettingsActivity, visibleRelease.htmlUrl)
+                        }
+                    )
+                }
+            }
+
+            if (needsInstallPermissionPrompt) {
+                gap(relCard, 10)
+                val permBox = column().apply {
+                    background = shape(p.warnBg, 11, p.warnColor, 1)
+                    pad(this, 12, 10)
+                }
+                permBox.addView(label("需要授予「安装未知应用」权限", 13f, p.warnColor, bold = true))
+                gap(permBox, 4)
+                permBox.addView(
+                    label(
+                        "开启权限后返回本页面，将自动继续调起系统安装器完成覆盖升级。",
+                        12f,
+                        p.textSecondary
+                    )
+                )
+                gap(permBox, 8)
+                permBox.addView(
+                    secondaryButton("前往系统设置开启权限") {
+                        AppUpdateClient.openUnknownSourcesSettings(this@SettingsActivity)
+                    }
+                )
+                relCard.addView(permBox)
+            }
+        }
+
+        // 3. Compact entry to Update Preferences subpage
+        val prefsSummary = listOf(
+            if (uiPrefs.autoCheckUpdateEnabled) "自动检查" else "手动检查",
+            if (uiPrefs.includePrereleaseUpdates) "含预发布" else "仅正式版",
+            if (uiPrefs.updateProxyUrl.isNotEmpty()) "已配加速" else "直连 GitHub"
+        ).joinToString(" · ")
+        val prefEntry = card(body, hPadDp = 14, vPadDp = 13) {
+            updateProxyMessage = null
+            navigateTo(SettingsPage.APP_UPDATE_PREFS)
+        }
+        val prefRow = row()
+        val prefTextCol = column()
+        prefTextCol.addView(label("更新设置", 15f, p.textPrimary, bold = true, singleLine = true))
+        gap(prefTextCol, 3)
+        prefTextCol.addView(label(prefsSummary, 12f, p.textSecondary, singleLine = true))
+        prefRow.addView(prefTextCol, stretch())
+        hGap(prefRow, 8)
+        prefRow.addView(
+            ImageView(this@SettingsActivity).apply {
+                setImageDrawable(VectorIconDrawable(UiIcon.CHEVRON_RIGHT, p.textSecondary, 1.9f))
+            },
+            LinearLayout.LayoutParams(dp(16), dp(16))
+        )
+        prefEntry.addView(prefRow)
+
+        // Subtle external link to GitHub Releases
+        body.addView(
+            label("在浏览器查看 GitHub Releases", 12.5f, p.accent, bold = true).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = rippleShape(android.graphics.Color.TRANSPARENT, 10)
+                pad(this, 12, 10)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    AppUpdateClient.openUrlInBrowser(this@SettingsActivity, DEFAULT_RELEASES_PAGE_URL)
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+    }
+
+    private fun UiComponents.renderAppUpdatePrefs(body: LinearLayout, p: ThemePalette) {
+        if (!updateProxyDraftInitialized) {
+            updateProxyDraft = uiPrefs.updateProxyUrl
+            updateProxyDraftInitialized = true
+        }
+
+        // 1. Check strategy card
+        val strategyCard = card(body)
+        strategyCard.addView(label("检查策略", 15f, p.textPrimary, bold = true))
+        gap(strategyCard, 10)
+        addRuleToggleRow(
+            parent = strategyCard,
+            title = "启动时自动检查更新",
+            example = "每 24 小时最多静默检查一次，发现新版本时在总览页顶部轻提示",
+            checked = uiPrefs.autoCheckUpdateEnabled,
+            p = p
+        ) { next ->
+            uiPrefs.autoCheckUpdateEnabled = next
+            render()
+        }
+        gap(strategyCard, 10)
+        divider(strategyCard)
+        gap(strategyCard, 10)
+        addRuleToggleRow(
+            parent = strategyCard,
+            title = "包含预发布版本（Pre-release）",
+            example = "开启后可提前接收 -beta / -rc 测试版更新",
+            checked = uiPrefs.includePrereleaseUpdates,
+            p = p
+        ) { next ->
+            uiPrefs.includePrereleaseUpdates = next
+            updateStatusMessage = null
+            render()
+        }
+
+        // 2. Download network mirror card
+        val netCard = card(body)
+        netCard.addView(label("下载加速", 15f, p.textPrimary, bold = true))
+        gap(netCard, 4)
+        netCard.addView(
+            label(
+                "默认留空直连 GitHub Releases；如直连下载较慢，可填写加速前缀（例如 https://ghfast.top/），仅作用于安装包下载。",
+                12f,
+                p.textSecondary
+            )
+        )
+        gap(netCard, 10)
+        val proxyInput = EditText(this@SettingsActivity).apply {
+            setText(updateProxyDraft)
+            setSelection(text.length)
+            hint = "留空则直连 GitHub"
+            setTextColor(p.textPrimary)
+            setHintTextColor(p.textSecondary)
+            textSize = 12.5f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            background = shape(p.surface, 9, p.border, 1)
+            pad(this, 10, 9)
+            minHeight = dp(42)
+        }
+        updateProxyInputRef = proxyInput
+        proxyInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                updateProxyDraft = s?.toString().orEmpty()
+            }
+        })
+        netCard.addView(
+            proxyInput,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        if (!updateProxyMessage.isNullOrBlank()) {
+            gap(netCard, 6)
+            netCard.addView(
+                label(updateProxyMessage!!, 12f, if (updateProxyIsError) p.errorColor else p.okColor)
+            )
+        }
+        gap(netCard, 10)
+        val proxyRow = row()
+        proxyRow.addView(
+            secondaryButton("保存前缀") {
+                val raw = proxyInput.text?.toString()?.trim().orEmpty()
+                if (raw.isEmpty()) {
+                    proxyInput.clearFocus()
+                    uiPrefs.updateProxyUrl = ""
+                    updateProxyDraft = ""
+                    updateProxyMessage = "已恢复直连 GitHub"
+                    updateProxyIsError = false
+                } else {
+                    val normalized = AppUpdateCatalog.normalizeProxyPrefix(raw)
+                    if (normalized == null) {
+                        updateProxyMessage = "前缀格式无效，请输入 http:// 或 https:// 地址"
+                        updateProxyIsError = true
+                    } else {
+                        proxyInput.clearFocus()
+                        uiPrefs.updateProxyUrl = normalized
+                        updateProxyDraft = normalized
+                        updateProxyMessage = "已保存加速前缀"
+                        updateProxyIsError = false
+                    }
+                }
+                render()
+            },
+            stretch()
+        )
+        if (uiPrefs.updateProxyUrl.isNotEmpty() || updateProxyDraft.isNotBlank()) {
+            hGap(proxyRow, 8)
+            proxyRow.addView(
+                secondaryButton("清空") {
+                    proxyInput.clearFocus()
+                    uiPrefs.updateProxyUrl = ""
+                    updateProxyDraft = ""
+                    updateProxyMessage = "已清空加速前缀，恢复直连"
+                    updateProxyIsError = false
+                    render()
+                },
+                stretch(0.6f)
+            )
+        }
+        netCard.addView(proxyRow)
+    }
+
     companion object {
         const val EXTRA_INITIAL_SECTION = "initial_section"
         const val SECTION_HUB = "hub"
         const val SECTION_ROUTE_MAP = "route_map"
         const val SECTION_MODEL_PRICING = "model_pricing"
+        const val SECTION_APP_UPDATE = "app_update"
     }
 }
 

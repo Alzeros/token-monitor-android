@@ -263,6 +263,69 @@ internal class UiPrefs(context: Context) {
             customPrices = customModelPrices
         )
 
+    var autoCheckUpdateEnabled: Boolean
+        get() = prefs.getBoolean("update_auto_check_enabled", true)
+        set(value) { prefs.edit().putBoolean("update_auto_check_enabled", value).apply() }
+
+    var includePrereleaseUpdates: Boolean
+        get() = prefs.getBoolean("update_include_prerelease", false)
+        set(value) { prefs.edit().putBoolean("update_include_prerelease", value).apply() }
+
+    var updateProxyUrl: String
+        get() = prefs.getString("update_proxy_url", null)?.trim().orEmpty()
+        set(value) {
+            val clean = value.trim()
+            val edit = prefs.edit()
+            if (clean.isEmpty()) edit.remove("update_proxy_url")
+            else edit.putString("update_proxy_url", clean)
+            edit.apply()
+        }
+
+    val updateLastCheckTime: Long
+        get() = prefs.getLong("update_last_check_time", 0L)
+
+    val updateLastError: String?
+        get() = prefs.getString("update_last_error", null)?.takeIf { it.isNotBlank() }
+
+    var ignoredUpdateTag: String?
+        get() = prefs.getString("update_ignored_tag", null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            val edit = prefs.edit()
+            if (value.isNullOrBlank()) edit.remove("update_ignored_tag")
+            else edit.putString("update_ignored_tag", value.trim())
+            edit.apply()
+        }
+
+    fun cachedLatestRelease(): AppReleaseInfo? =
+        AppReleaseInfo.parseCached(prefs.getString("update_cached_release_json", null))
+
+    fun saveUpdateCheckResult(release: AppReleaseInfo?, timestampMillis: Long) {
+        val edit = prefs.edit()
+            .putLong("update_last_check_time", timestampMillis)
+            .remove("update_last_error")
+        if (release != null) {
+            edit.putString("update_cached_release_json", release.encode())
+        } else {
+            edit.remove("update_cached_release_json")
+        }
+        edit.apply()
+    }
+
+    fun recordUpdateError(error: String) {
+        prefs.edit().putString("update_last_error", error).apply()
+    }
+
+    fun availableUpdate(currentVersionName: String): AppReleaseInfo? {
+        val latest = cachedLatestRelease() ?: return null
+        if (latest.isPrerelease && !includePrereleaseUpdates) return null
+        return latest.takeIf { it.isNewerThan(currentVersionName) }
+    }
+
+    fun shouldShowUpdateBanner(currentVersionName: String): AppReleaseInfo? {
+        val update = availableUpdate(currentVersionName) ?: return null
+        return update.takeIf { ignoredUpdateTag != it.tagName }
+    }
+
     val palette: ThemePalette get() = AppThemes.of(themeId)
 
     fun readSnapshot(): UiPrefsSnapshot = UiPrefsSnapshot(

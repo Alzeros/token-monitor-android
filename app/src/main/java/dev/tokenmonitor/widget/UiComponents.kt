@@ -413,7 +413,7 @@ internal open class UiComponents(
     private fun withAlpha(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or ((alpha and 0xFF) shl 24)
 
-    fun progressBar(ratio: Float, fillColor: Int, trackColor: Int = palette.surfaceSubtle, heightDp: Int = 6): View =
+    fun progressBar(ratio: Float, fillColor: Int, trackColor: Int = palette.surfaceSubtle, heightDp: Int = 6): CapsuleBarView =
         CapsuleBarView(activity, ratio.coerceIn(0f, 1f), fillColor, trackColor).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(heightDp))
         }
@@ -482,14 +482,23 @@ internal open class UiComponents(
     }
 }
 
-private class CapsuleBarView(
+internal class CapsuleBarView(
     context: android.content.Context,
-    private val ratio: Float,
+    initialRatio: Float,
     private val fillColor: Int,
     private val trackColor: Int
 ) : View(context) {
+    private var ratio: Float = initialRatio.coerceIn(0f, 1f)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+
+    fun setRatio(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        if (clamped != ratio) {
+            ratio = clamped
+            invalidate()
+        }
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)

@@ -190,6 +190,7 @@ class DashboardActivity : Activity() {
         }
 
         applyChromePalette(initialPalette)
+        AppUpdateClient.cleanupOldUpdates(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -238,6 +239,9 @@ class DashboardActivity : Activity() {
         }
         render()
         request(force = false)
+        if (uiPrefs.autoCheckUpdateEnabled) {
+            AppUpdateClient.checkAsync(this, force = false)
+        }
     }
 
     override fun onStop() {
@@ -581,6 +585,8 @@ class DashboardActivity : Activity() {
                 hasAnyRoutedModel(data, history, routeRt.catalog, todayDate)
             val staleDays = if (showStaleBanner) routeRt.catalog.daysSinceVerified(todayDate) else null
             val staleVerifiedText = if (showStaleBanner) routeRt.catalog.verifiedThrough?.toString() else null
+            val currentAppVersion = AppUpdateClient.currentAppVersionName(this@DashboardActivity)
+            val bannerUpdate = uiPrefs.shouldShowUpdateBanner(currentAppVersion)
             when (tab) {
                 0 -> overview(
                     body = body,
@@ -605,6 +611,15 @@ class DashboardActivity : Activity() {
                     },
                     onDismissRouteBanner = {
                         uiPrefs.snoozeRouteMapBanner()
+                        render()
+                    },
+                    availableUpdateTag = bannerUpdate?.tagName,
+                    currentVersionLabel = "v$currentAppVersion",
+                    onOpenAppUpdate = {
+                        openSettings(SettingsActivity.SECTION_APP_UPDATE)
+                    },
+                    onIgnoreAppUpdate = {
+                        bannerUpdate?.let { uiPrefs.ignoredUpdateTag = it.tagName }
                         render()
                     },
                     onToggleHeroBreakdown = { expanded ->

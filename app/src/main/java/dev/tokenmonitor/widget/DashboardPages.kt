@@ -52,6 +52,10 @@ internal class DashboardPages(
         onRefreshRouteMap: (() -> Unit)? = null,
         onOpenRouteMapSettings: (() -> Unit)? = null,
         onDismissRouteBanner: (() -> Unit)? = null,
+        availableUpdateTag: String? = null,
+        currentVersionLabel: String? = null,
+        onOpenAppUpdate: (() -> Unit)? = null,
+        onIgnoreAppUpdate: (() -> Unit)? = null,
         onToggleHeroBreakdown: (Boolean) -> Unit = {},
         onHeatmapDateSelected: (LocalDate?) -> Unit = {},
         onHeatmapScrollChanged: (Int) -> Unit = {},
@@ -78,6 +82,53 @@ internal class DashboardPages(
         val cost = current.costUsd
         val unpriced = current.unpricedTokens
         val heroBreakdown = history?.periodTokenBreakdown(overviewPeriod, today)
+
+        // Optional lightweight banner when a newer app release is available
+        if (availableUpdateTag != null) {
+            val updateBanner = column().apply {
+                background = shape(palette.accentSoft, 13, palette.accent, 1)
+                pad(this, 13, 10)
+            }
+            val verSuffix = currentVersionLabel?.takeIf { it.isNotBlank() }?.let { "（当前 $it）" }.orEmpty()
+            updateBanner.addView(
+                label(
+                    "发现新版本 $availableUpdateTag$verSuffix",
+                    12.5f,
+                    palette.accent,
+                    bold = true
+                )
+            )
+            gap(updateBanner, 7)
+            val uActionRow = row()
+            if (onOpenAppUpdate != null) {
+                uActionRow.addView(
+                    label("查看并更新", 11.5f, palette.accent, bold = true, singleLine = true).apply {
+                        background = rippleShape(palette.surface, 7, palette.border, 1)
+                        pad(this, 9, 4)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener { onOpenAppUpdate() }
+                    }
+                )
+            }
+            uActionRow.addView(View(activity), stretch())
+            if (onIgnoreAppUpdate != null) {
+                uActionRow.addView(
+                    label("忽略此版本", 11.5f, palette.textSecondary, singleLine = true).apply {
+                        pad(this, 6, 4)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener { onIgnoreAppUpdate() }
+                    }
+                )
+            }
+            updateBanner.addView(uActionRow)
+            body.addView(
+                updateBanner,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            )
+            gap(body, 10)
+        }
 
         // Optional lightweight banner when route map verifiedThrough is stale
         if (staleRouteBannerDays != null && staleRouteVerifiedText != null) {

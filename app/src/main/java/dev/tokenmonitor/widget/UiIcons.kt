@@ -20,7 +20,8 @@ internal enum class UiIcon {
     SLIDERS,
     WIDGET,
     LINK,
-    MERGE
+    MERGE,
+    UPDATE
 }
 
 internal class VectorIconDrawable(
@@ -187,6 +188,21 @@ internal class VectorIconDrawable(
                 path.quadTo(12.5f, 17.5f, 13.2f, 12f)
                 path.moveTo(13.2f, 12f)
                 path.lineTo(15.7f, 12f)
+                canvas.drawPath(path, paint)
+            }
+            UiIcon.UPDATE -> {
+                path.reset()
+                path.moveTo(12f, 4.5f)
+                path.lineTo(12f, 15f)
+                path.moveTo(8f, 11.2f)
+                path.lineTo(12f, 15.2f)
+                path.lineTo(16f, 11.2f)
+                path.moveTo(4.5f, 16.5f)
+                path.lineTo(4.5f, 18.8f)
+                path.quadTo(4.5f, 20f, 5.7f, 20f)
+                path.lineTo(18.3f, 20f)
+                path.quadTo(19.5f, 20f, 19.5f, 18.8f)
+                path.lineTo(19.5f, 16.5f)
                 canvas.drawPath(path, paint)
             }
         }
