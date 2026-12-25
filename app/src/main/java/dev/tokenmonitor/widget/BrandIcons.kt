@@ -45,6 +45,7 @@ internal object BrandIcons {
         "kuaishou" -> R.drawable.ic_brand_kuaishou
         "liquidai" -> R.drawable.ic_brand_liquidai
         "lmstudio" -> R.drawable.ic_brand_lmstudio
+        "longcat" -> R.drawable.ic_brand_longcat
         "manus" -> R.drawable.ic_brand_manus
         "meta" -> R.drawable.ic_brand_meta
         "microsoft" -> R.drawable.ic_brand_microsoft

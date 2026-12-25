@@ -96,7 +96,7 @@ internal object BrandCatalog {
         VendorEntry("minimax", lightColor = 0xFFF23F5D.toInt()),
         VendorEntry("doubao", lightColor = 0xFF1E37FC.toInt(), darkColor = 0xFF5064FF.toInt()),
         VendorEntry("hunyuan", lightColor = 0xFF0053E0.toInt(), darkColor = 0xFF277DE3.toInt()),
-        VendorEntry("longcat", iconKey = "catpaw", lightColor = 0xFF059669.toInt(), darkColor = 0xFF00FFA2.toInt()),
+        VendorEntry("longcat", iconKey = "longcat", lightColor = 0xFF059669.toInt(), darkColor = 0xFF00FFA2.toInt()),
         VendorEntry("baidu", iconKey = "baidu", lightColor = 0xFF2932E1.toInt(), darkColor = 0xFF5B7BFF.toInt()),
         VendorEntry("iflytek", iconKey = "iflytek", lightColor = 0xFF0070F3.toInt(), darkColor = 0xFF4A9EFF.toInt()),
         VendorEntry("sensetime", iconKey = "sensetime", lightColor = 0xFFE60023.toInt(), darkColor = 0xFFFF4D6A.toInt()),

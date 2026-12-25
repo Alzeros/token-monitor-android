@@ -59,7 +59,7 @@ class BrandCatalogTest {
             "doubao-1.5-pro" to "doubao",
             "hunyuan-turbos" to "hunyuan",
             "hy4-flash-free" to "hunyuan",
-            "longcat-flash-chat" to "catpaw",
+            "longcat-flash-chat" to "longcat",
             "ernie-5.5-flash" to "baidu",
             "spark-x2.6" to "iflytek",
             "sensenova-6.7-flash-lite" to "sensetime",
