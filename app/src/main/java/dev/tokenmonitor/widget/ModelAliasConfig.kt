@@ -404,13 +404,21 @@ internal data class ModelAliasConfig(
     }
 
     companion object {
+        val BUILTIN_GROUPS: List<ModelMergeGroup> = listOf(
+            ModelMergeGroup(
+                id = "builtin_minimax_m3_1_flash",
+                displayName = "MiniMax-M3.1-Flash",
+                aliases = listOf("MiniMax-M3.1-Flash", "minimax3.1-flash", "space-bunny")
+            )
+        )
+
         val DEFAULT = ModelAliasConfig(
             stripProviderPrefix = true,
             stripDateSuffix = true,
             stripVariantSuffix = true,
             normalizeCaseAndSeparators = true,
             groupOpaqueIds = true,
-            groups = emptyList()
+            groups = BUILTIN_GROUPS
         )
         val DISABLED = ModelAliasConfig(
             stripProviderPrefix = false,
@@ -420,6 +428,32 @@ internal data class ModelAliasConfig(
             groupOpaqueIds = false,
             groups = emptyList()
         )
+
+        fun seedBuiltinGroups(
+            existing: List<ModelMergeGroup>,
+            seededIds: Set<String>
+        ): Pair<List<ModelMergeGroup>, Set<String>> {
+            val nextSeeded = LinkedHashSet(seededIds)
+            val additions = mutableListOf<ModelMergeGroup>()
+            val existingIds = existing.map { it.id }.toSet()
+            val existingAliasKeys = existing.flatMap { group ->
+                group.normalizedAliases().map { normalizeModelKey(DEFAULT.stripAllForGroupMatch(it)) }
+            }.filter { it.isNotEmpty() }.toSet()
+
+            for (builtin in BUILTIN_GROUPS) {
+                if (builtin.id in nextSeeded) continue
+                val builtinKeys = builtin.normalizedAliases()
+                    .map { normalizeModelKey(DEFAULT.stripAllForGroupMatch(it)) }
+                    .filter { it.isNotEmpty() }
+                val alreadyCovered = builtin.id in existingIds || builtinKeys.any { it in existingAliasKeys }
+                if (!alreadyCovered) {
+                    additions.add(builtin)
+                }
+                nextSeeded.add(builtin.id)
+            }
+            val merged = if (additions.isEmpty()) existing else additions + existing
+            return merged to nextSeeded
+        }
 
         fun parse(raw: String?): ModelAliasConfig {
             if (raw.isNullOrBlank()) return DEFAULT

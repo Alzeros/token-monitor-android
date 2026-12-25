@@ -340,4 +340,47 @@ class ModelAliasTest {
         // Cross-vendor speed/serving modifiers stripped cleanly
         assertEquals(350L, byName["kimi-k3.1-pro"]?.tokens)
     }
+
+    @Test
+    fun defaultConfigPresetsSpaceBunnyAndMiniMaxM31FlashMergeAndSeedsSafely() {
+        val rows = listOf(
+            RankRow("MiniMax-M3.1-Flash", tokens = 400L, cost = 0.2, unpriced = 0L),
+            RankRow("minimax3.1-flash", tokens = 300L, cost = 0.15, unpriced = 0L),
+            RankRow("openrouter/space-bunny-free", tokens = 500L, cost = null, unpriced = 500L)
+        )
+        val merged = ModelAliasConfig.DEFAULT.mergeRankRows(rows, byCost = false)
+        assertEquals(1, merged.size)
+        assertEquals("MiniMax-M3.1-Flash", merged.single().name)
+        assertEquals(1200L, merged.single().tokens)
+        assertEquals(3, merged.single().members.size)
+
+        val byVendor = ModelAliasConfig.DEFAULT.groupRankRowsByVendor(rows, byCost = false)
+        assertEquals(1, byVendor.size)
+        assertEquals("minimax", byVendor.single().vendorId)
+        assertEquals("MiniMax", byVendor.single().name)
+
+        // Pricing lookup resolves space-bunny to MiniMax-M3.1-Flash price entry
+        val price = ModelPricingCatalog.BUILTIN.lookup(
+            ModelAliasConfig.DEFAULT.canonicalNameForPricing("space-bunny"),
+            "space-bunny"
+        )
+        assertEquals(0.15, price!!.inputPerMillion, 0.0001)
+
+        // Seeding: empty existing -> adds built-in preset & marks seeded
+        val (seededEmpty, idsEmpty) = ModelAliasConfig.seedBuiltinGroups(emptyList(), emptySet())
+        assertEquals(1, seededEmpty.size)
+        assertEquals("builtin_minimax_m3_1_flash", seededEmpty.single().id)
+        assertTrue("builtin_minimax_m3_1_flash" in idsEmpty)
+
+        // Seeding: user already has a custom space-bunny group -> does not duplicate
+        val userGroup = ModelMergeGroup("user_1", "my-minimax", listOf("space-bunny"))
+        val (seededExisting, idsExisting) = ModelAliasConfig.seedBuiltinGroups(listOf(userGroup), emptySet())
+        assertEquals(listOf(userGroup), seededExisting)
+        assertTrue("builtin_minimax_m3_1_flash" in idsExisting)
+
+        // Seeding: already seeded (e.g. user deleted the preset) -> stays empty
+        val (seededDeleted, idsDeleted) = ModelAliasConfig.seedBuiltinGroups(emptyList(), setOf("builtin_minimax_m3_1_flash"))
+        assertTrue(seededDeleted.isEmpty())
+        assertEquals(setOf("builtin_minimax_m3_1_flash"), idsDeleted)
+    }
 }

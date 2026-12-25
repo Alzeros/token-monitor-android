@@ -1204,7 +1204,7 @@ class SettingsActivity : Activity() {
         gHead.addView(addBtn)
         groupCard.addView(gHead)
         gap(groupCard, 5)
-        groupCard.addView(label("用于归并完全不同命名的代号模型（例如 space-bunny 与 minimax3.1-flash）", 12f, p.textSecondary))
+        groupCard.addView(label("用于归并完全不同命名的代号模型（已预置 MiniMax-M3.1-Flash 与 space-bunny，可自由编辑或删除）", 12f, p.textSecondary))
 
         if (cfg.groups.isEmpty()) {
             gap(groupCard, 12)

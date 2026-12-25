@@ -115,8 +115,30 @@ internal class UiPrefs(context: Context) {
         }
 
     var modelAliasConfig: ModelAliasConfig
-        get() = ModelAliasConfig.parse(prefs.getString("model_alias_config", null))
-        set(value) { prefs.edit().putString("model_alias_config", value.encode()).apply() }
+        get() {
+            val parsed = ModelAliasConfig.parse(prefs.getString("model_alias_config", null))
+            val seededRaw = prefs.getString("seeded_builtin_merge_groups", null)
+            val seeded = seededRaw?.split(',')?.filter { it.isNotBlank() }?.toSet().orEmpty()
+            val (mergedGroups, nextSeeded) = ModelAliasConfig.seedBuiltinGroups(parsed.groups, seeded)
+            if (nextSeeded != seeded) {
+                val updated = if (mergedGroups != parsed.groups) parsed.copy(groups = mergedGroups) else parsed
+                val edit = prefs.edit()
+                    .putString("seeded_builtin_merge_groups", nextSeeded.joinToString(","))
+                if (mergedGroups != parsed.groups || !prefs.contains("model_alias_config")) {
+                    edit.putString("model_alias_config", updated.encode())
+                }
+                edit.apply()
+                return updated
+            }
+            return parsed
+        }
+        set(value) {
+            val allBuiltinIds = ModelAliasConfig.BUILTIN_GROUPS.map { it.id }.toSet()
+            prefs.edit()
+                .putString("model_alias_config", value.encode())
+                .putString("seeded_builtin_merge_groups", allBuiltinIds.joinToString(","))
+                .apply()
+        }
 
     var routeMapEnabled: Boolean
         get() = prefs.getBoolean("route_map_enabled", true)
